@@ -61,21 +61,22 @@
             </div>
             <div class="field">
               <label for="budget">Meal budget</label>
-              <div class="input-affix"><input class="control" id="budget" name="budget" type="number" min="1" max="200" step="0.5" value="15" required><span class="affix">USD</span></div>
+              <div class="input-affix"><input class="control" id="budget" name="budget" type="number" min="10" max="100" step="0.5" value="15" required><span class="affix">USD</span></div>
             </div>
             <div class="field">
               <label>Nutrition goals <span style="font-weight:400;color:var(--panel-muted)">(grams for this meal)</span></label>
               <div class="macro-grid">
-                <div class="macro-field"><label for="protein">Protein</label><input class="control" id="protein" name="protein" type="number" min="0" max="250" value="35"></div>
-                <div class="macro-field"><label for="carbs">Carbs</label><input class="control" id="carbs" name="carbs" type="number" min="0" max="400" value="55"></div>
-                <div class="macro-field"><label for="fat">Fat</label><input class="control" id="fat" name="fat" type="number" min="0" max="200" value="20"></div>
-                <div class="macro-field"><label for="fiber">Fiber</label><input class="control" id="fiber" name="fiber" type="number" min="0" max="100" value="10"></div>
+                <div class="macro-field"><label for="protein">Protein</label><input class="control" id="protein" name="protein" type="number" min="10" max="80" value="35" data-nutrition required></div>
+                <div class="macro-field"><label for="carbs">Carbs</label><input class="control" id="carbs" name="carbs" type="number" min="15" max="120" value="55" data-nutrition required></div>
+                <div class="macro-field"><label for="fat">Fat</label><input class="control" id="fat" name="fat" type="number" min="5" max="45" value="20" data-nutrition required></div>
+                <div class="macro-field"><label for="fiber">Fiber</label><input class="control" id="fiber" name="fiber" type="number" min="2" max="30" value="10" data-nutrition required></div>
               </div>
+              <small>Per meal: protein 10–80g, carbs 15–120g, fat 5–45g, fiber 2–30g. Goals must total 250–1,000 kcal, with fiber no greater than carbs.</small>
             </div>
             <div class="field">
-              <label for="location">Your location</label>
-              <div class="location-line"><input class="control" id="location" name="location" type="text" placeholder="City, neighborhood, or ZIP code" required autocomplete="street-address"><button class="location-button" id="use-location" type="button">Use my location</button></div>
-              <small>We’ll look for nearby restaurants and cafes using OpenStreetMap.</small>
+              <label for="location">Where would you like to eat?</label>
+              <div class="location-line"><input class="control" id="location" name="location" type="text" placeholder="Enter any city, address, or ZIP/postal code" required autocomplete="street-address"><button class="location-button" id="use-location" type="button">Use my location</button></div>
+              <small>Enter any location to search nearby restaurants and cafes, or use your current location.</small>
             </div>
             <button class="primary-button submit-button" id="find-button" type="submit">Find my meal <span class="button-arrow" aria-hidden="true">→</span></button>
             <p class="status" id="form-status" role="status" aria-live="polite"></p>

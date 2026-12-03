@@ -103,6 +103,7 @@
     .place-item { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
     .place-item strong { display: block; margin-bottom: 3px; font-size: 12px; }
     .place-item span { color: var(--muted); font-size: 10px; }
+    .place-item .place-type, .place-item .place-address { display: block; }
     .place-distance { flex: 0 0 auto; color: var(--green-light) !important; font-weight: 700; }
     .footer-note { margin-top: 37px; color: var(--muted); font-size: 10px; }
     @media (max-width: 760px) {
