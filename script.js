@@ -3,7 +3,43 @@
     const plannerScreen = document.querySelector('#planner-screen');
     const form = document.querySelector('#meal-form');
     const statusMessage = document.querySelector('#form-status');
+    const locationInput = document.querySelector('#location');
+    const nutritionFields = [...form.querySelectorAll('[data-nutrition]')];
     let coordinates = null;
+
+    function validateNutritionGoals() {
+      const goals = Object.fromEntries(nutritionFields.map((field) => [field.name, Number(field.value)]));
+      const calories = goals.protein * 4 + goals.carbs * 4 + goals.fat * 9;
+      let message = '';
+      if (goals.fiber > goals.carbs) {
+        message = 'Fiber cannot be greater than carbohydrates.';
+      } else if (calories < 250 || calories > 1000) {
+        message = 'Nutrition goals must total between 250 and 1,000 calories.';
+      }
+      for (const field of nutritionFields) field.setCustomValidity(message);
+      return message;
+    }
+
+    nutritionFields.forEach((field) => field.addEventListener('input', validateNutritionGoals));
+    locationInput.addEventListener('input', () => { coordinates = null; });
+
+    async function fetchJsonWithTimeout(url, options, timeoutMs, timeoutMessage) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(url, { ...options, signal: controller.signal });
+        return { ok: response.ok, data: response.ok ? await response.json() : null };
+      } catch (error) {
+        if (controller.signal.aborted) {
+          const timeoutError = new Error(timeoutMessage);
+          timeoutError.name = 'TimeoutError';
+          throw timeoutError;
+        }
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
 
     function showPlanner(show) {
       homeScreen.classList.toggle('active', !show);
@@ -30,12 +66,18 @@
         statusMessage.textContent = 'Location added. Tap Find my meal when you’re ready.';
         try {
           const query = new URLSearchParams({ format: 'jsonv2', lat: coords.latitude, lon: coords.longitude, zoom: '14' });
-          const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${query}`);
+          const response = await fetchJsonWithTimeout(
+            `https://nominatim.openstreetmap.org/reverse?${query}`,
+            {},
+            8000,
+            'Address lookup took too long.'
+          );
           if (response.ok) {
-            const result = await response.json();
-            const address = result.address || {};
+            const address = response.data.address || {};
             const placeName = address.suburb || address.neighbourhood || address.city || address.town || address.village;
-            if (placeName) document.querySelector('#location').value = placeName;
+            if (placeName && coordinates?.lat === coords.latitude && coordinates?.lon === coords.longitude) {
+              document.querySelector('#location').value = placeName;
+            }
           }
         } catch { /* Coordinates remain available even if reverse geocoding is unavailable. */ }
       }, (error) => {
@@ -46,25 +88,79 @@
 
     async function geocodeLocation(location) {
       const coordinateMatch = location.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
-      if (coordinateMatch) return { lat: Number(coordinateMatch[1]), lon: Number(coordinateMatch[2]) };
+      if (coordinateMatch) {
+        const point = { lat: Number(coordinateMatch[1]), lon: Number(coordinateMatch[2]) };
+        if (point.lat < -90 || point.lat > 90 || point.lon < -180 || point.lon > 180) {
+          throw new Error('Enter valid coordinates, a city, neighborhood, or ZIP code.');
+        }
+        return point;
+      }
       const query = new URLSearchParams({ format: 'jsonv2', q: location, limit: '1' });
-      const response = await fetch(`https://nominatim.openstreetmap.org/search?${query}`);
+      let response;
+      try {
+        response = await fetchJsonWithTimeout(
+          `https://nominatim.openstreetmap.org/search?${query}`,
+          {},
+          8000,
+          'Location search took too long. Check your connection or try again.'
+        );
+      } catch (error) {
+        if (error.name === 'TimeoutError') throw error;
+        throw new Error('Location search is temporarily unavailable. Check your connection and try again.');
+      }
       if (!response.ok) throw new Error('Location search is temporarily unavailable. Try again or use a nearby city.');
-      const matches = await response.json();
+      const matches = response.data;
       if (!matches.length) throw new Error('We couldn’t find that location. Try a city, neighborhood, or ZIP code.');
-      return { lat: Number(matches[0].lat), lon: Number(matches[0].lon) };
+      const point = { lat: Number(matches[0].lat), lon: Number(matches[0].lon) };
+      if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon) || point.lat < -90 || point.lat > 90 || point.lon < -180 || point.lon > 180) {
+        throw new Error('We couldn’t find valid coordinates for that location. Try another place.');
+      }
+      return point;
     }
 
     async function findNearbyPlaces(point) {
-      const query = `[out:json][timeout:15];(node[amenity~"restaurant|cafe|fast_food|food_court"](around:3500,${point.lat},${point.lon});way[amenity~"restaurant|cafe|fast_food|food_court"](around:3500,${point.lat},${point.lon}););out center tags 20;`;
-      const response = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: `data=${encodeURIComponent(query)}` });
-      if (!response.ok) throw new Error('Nearby places are temporarily unavailable. Your meal idea is still ready.');
-      const data = await response.json();
+      const query = `[out:json][timeout:25];(node[amenity~"restaurant|cafe|fast_food|food_court"][name](around:5000,${point.lat},${point.lon});way[amenity~"restaurant|cafe|fast_food|food_court"][name](around:5000,${point.lat},${point.lon}););out center tags 80;`;
+      const endpoints = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+      let data;
+      const deadline = Date.now() + 12000;
+      for (const endpoint of endpoints) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        try {
+          const response = await fetchJsonWithTimeout(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: `data=${encodeURIComponent(query)}`
+          }, Math.min(8000, remaining), 'Nearby search timed out.');
+          if (!response.ok) continue;
+          if (!Array.isArray(response.data.elements)) continue;
+          data = response.data;
+          break;
+        } catch { /* Try the next public Overpass endpoint. */ }
+      }
+      if (!data) throw new Error('Nearby search timed out or is temporarily unavailable.');
+
+      const addressFor = (tags) => {
+        const fullAddress = String(tags['addr:full'] || '').trim();
+        if (fullAddress) return fullAddress;
+        const street = tags['addr:street'] || tags['addr:place'];
+        if (!street) return 'Street address not listed in OpenStreetMap';
+        return [
+          [tags['addr:housenumber'], street].filter(Boolean).join(' '),
+          tags['addr:city'] || tags['addr:town'] || tags['addr:village'] || tags['addr:suburb'],
+          tags['addr:state'],
+          tags['addr:postcode']
+        ].filter(Boolean).join(', ');
+      };
+
       return data.elements.map((place) => {
-        const lat = place.lat ?? place.center?.lat;
-        const lon = place.lon ?? place.center?.lon;
-        if (lat == null || lon == null) return null;
-        return { name: place.tags?.name || 'Nearby restaurant', type: place.tags?.cuisine?.replaceAll(';', ', ') || place.tags?.amenity?.replaceAll('_', ' ') || 'Food nearby', distance: distanceKm(point.lat, point.lon, lat, lon) };
+        const lat = Number(place.lat ?? place.center?.lat);
+        const lon = Number(place.lon ?? place.center?.lon);
+        const tags = place.tags || {};
+        const name = String(tags.name || '').trim();
+        const address = addressFor(tags);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || !name) return null;
+        return { name, address, type: tags.cuisine?.replaceAll(';', ', ') || tags.amenity?.replaceAll('_', ' ') || 'Restaurant', distance: distanceKm(point.lat, point.lon, lat, lon) };
       }).filter(Boolean).sort((a, b) => a.distance - b.distance).slice(0, 5);
     }
 
@@ -173,7 +269,7 @@
       if (!places.length) {
         const item = document.createElement('li');
         item.className = 'result-card';
-        item.innerHTML = '<p>No restaurants were listed nearby in OpenStreetMap. Try a broader location; your meal idea is still below.</p>';
+        item.innerHTML = '<p>No nearby places with both a name and street address were listed in OpenStreetMap. Try a broader location; your meal idea is still below.</p>';
         list.append(item);
       } else {
         for (const place of places) {
@@ -182,12 +278,16 @@
           const details = document.createElement('div');
           const name = document.createElement('strong');
           const kind = document.createElement('span');
+          const address = document.createElement('span');
           const distance = document.createElement('span');
           name.textContent = place.name;
+          kind.className = 'place-type';
           kind.textContent = place.type;
+          address.className = 'place-address';
+          address.textContent = place.address;
           distance.className = 'place-distance';
           distance.textContent = place.distance < 1 ? `${Math.round(place.distance * 1000)} m` : `${place.distance.toFixed(1)} km`;
-          details.append(name, kind);
+          details.append(name, kind, address);
           item.append(details, distance);
           list.append(item);
         }
@@ -201,12 +301,22 @@
       const location = String(data.get('location') || '').trim();
       const budget = Number(data.get('budget'));
       const foodType = String(data.get('foodType'));
-      if (!location || !Number.isFinite(budget) || budget <= 0) {
-        statusMessage.classList.add('error');
-        statusMessage.textContent = 'Enter a location and a budget greater than zero.';
+      if (!form.checkValidity()) {
+        form.reportValidity();
         return;
       }
-      const goals = Object.fromEntries(['protein', 'carbs', 'fat', 'fiber'].map((key) => [key, Number(data.get(key)) || 0]));
+      const nutritionError = validateNutritionGoals();
+      if (nutritionError) {
+        statusMessage.classList.add('error');
+        statusMessage.textContent = nutritionError;
+        return;
+      }
+      if (!location || !Number.isFinite(budget) || budget < 10 || budget > 100) {
+        statusMessage.classList.add('error');
+        statusMessage.textContent = 'Enter a location and a meal budget between $10 and $100.';
+        return;
+      }
+      const goals = Object.fromEntries(nutritionFields.map((field) => [field.name, Number(data.get(field.name))]));
       const button = document.querySelector('#find-button');
       button.disabled = true;
       button.textContent = 'Finding nearby…';
@@ -215,13 +325,15 @@
       document.querySelector('#empty-result').hidden = true;
       document.querySelector('#meal-result').classList.remove('visible');
       try {
-        const point = coordinates && document.querySelector('#location').value.includes(',') ? coordinates : await geocodeLocation(location);
+        statusMessage.textContent = 'Finding your location…';
+        const point = coordinates || await geocodeLocation(location);
         coordinates = point;
         renderMeal(goals, budget, foodType);
         try {
+          statusMessage.textContent = 'Searching nearby restaurants…';
           const places = await findNearbyPlaces(point);
           renderPlaces(places);
-          statusMessage.textContent = places.length ? `Found ${places.length} nearby places and made a meal idea for your goals.` : 'No nearby places were listed; your meal idea is ready.';
+          statusMessage.textContent = places.length ? `Found ${places.length} nearby named places; addresses are shown when listed in OpenStreetMap. Your meal idea is ready.` : 'No named nearby places were listed in OpenStreetMap; your meal idea is ready.';
         } catch (error) {
           document.querySelector('#places-area').hidden = true;
           statusMessage.textContent = `${error.message} Your meal idea is ready.`;
